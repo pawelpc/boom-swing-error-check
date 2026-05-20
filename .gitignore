@@ -1,0 +1,8 @@
+# Development/test artifacts
+test_*.js
+p1_*.json
+p2_*.json
+program1.html
+boom_angle_P1.md
+node_modules/
+Eratta/
