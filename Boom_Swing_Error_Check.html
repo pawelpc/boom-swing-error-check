@@ -16,9 +16,19 @@
   input[type="file"] { margin-bottom: 12px; }
   button { background: #2563eb; color: #fff; border: none; padding: 10px 24px; border-radius: 6px; cursor: pointer; font-size: 1rem; }
   button:hover { background: #1d4ed8; }
+  button.secondary { background: #6b7280; margin-left: 8px; }
+  button.secondary:hover { background: #4b5563; }
   #status { margin-top: 12px; font-style: italic; color: #666; }
   .error { color: #dc2626; font-weight: 600; }
   .success { color: #16a34a; font-weight: 600; }
+  .help-section { margin-top: 8px; }
+  .help-section h3 { color: #1a1a2e; font-size: 1.05rem; margin-bottom: 8px; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; }
+  .help-section + .help-section { margin-top: 20px; }
+  .help-section dl { margin-left: 4px; }
+  .help-section dt { font-weight: 600; color: #2563eb; font-family: 'Consolas', 'Courier New', monospace; margin-top: 8px; font-size: 0.92rem; }
+  .help-section dd { margin-left: 16px; color: #444; font-size: 0.92rem; line-height: 1.45; }
+  #helpCard h2.help-title { text-align: left; color: #1a1a2e; font-size: 1.2rem; font-weight: 600; margin-bottom: 4px; }
+  #helpCard .help-intro { color: #666; font-size: 0.9rem; margin-bottom: 16px; }
 </style>
 </head>
 <body>
@@ -30,7 +40,56 @@
     <input type="file" id="csvFile" accept=".csv">
     <br>
     <button onclick="processFile()">Process</button>
+    <button class="secondary" onclick="toggleHelp()" id="helpBtn">Show Help</button>
     <div id="status"></div>
+  </div>
+  <div class="card" id="helpCard" style="display:none;">
+    <h2 class="help-title">CSV Output Reference</h2>
+    <p class="help-intro">Every column heading produced in the downloaded CSV is documented below.</p>
+
+    <div class="help-section">
+      <h3>Header Block</h3>
+      <dl>
+        <dt>Input File</dt><dd>Name of the uploaded CSV.</dd>
+        <dt>Analysis Date</dt><dd>Timestamp of when the analysis ran.</dd>
+        <dt>Dataset Name</dt><dd>Name from line 1 of the input CSV.</dd>
+        <dt>Circle Center E / N / El</dt><dd>3D coordinates (Easting, Northing, Elevation) of the best-fit circle center.</dd>
+        <dt>Circle Radius</dt><dd>Radius of the best-fit circle through the corrected tip positions.</dd>
+        <dt>Normal Vector</dt><dd>Unit normal to the best-fit plane (from eigenvalue decomposition).</dd>
+        <dt>Local Frame: X_axis / Y_axis / Z_axis</dt><dd>Orthonormal basis &mdash; X from circle center toward first tip, Y = plane normal, Z = Y &times; X.</dd>
+      </dl>
+    </div>
+
+    <div class="help-section">
+      <h3>Data Set 1: Summary</h3>
+      <dl>
+        <dt>Set#</dt><dd>Measurement location number from input.</dd>
+        <dt>Local_X</dt><dd>Tip position projected onto local X axis (in-plane, toward first tip).</dd>
+        <dt>Local_Y</dt><dd>Tip position projected onto local Y axis (out-of-plane; should be near zero).</dd>
+        <dt>Local_Z</dt><dd>Tip position projected onto local Z axis (in-plane, perpendicular to X).</dd>
+        <dt>Sensor_Angle</dt><dd>Angle reading from the on-machine sensor (from input CSV).</dd>
+        <dt>Calc_Angle</dt><dd>Angle calculated from survey coordinates via atan2(Local_Z, Local_X).</dd>
+        <dt>Error</dt><dd>Sensor_Angle minus Calc_Angle.</dd>
+      </dl>
+    </div>
+
+    <div class="help-section">
+      <h3>Data Set 2: Raw Data and Intermediate Values</h3>
+      <dl>
+        <dt>Set#</dt><dd>Measurement location number (raw from input CSV).</dd>
+        <dt>SP_E / SP_N / SP_El</dt><dd>Swing pin coordinates (Easting, Northing, Elevation) &mdash; raw from input CSV.</dd>
+        <dt>Tip_E / Tip_N / Tip_El</dt><dd>Boom tip coordinates (Easting, Northing, Elevation) &mdash; raw from input CSV.</dd>
+        <dt>Sensor_Angle</dt><dd>Angle reading from the on-machine sensor &mdash; raw from input CSV.</dd>
+        <dt>Drift_dE / Drift_dN / Drift_dEl</dt><dd>Swing pin position change from the first measurement (instrument drift).</dd>
+        <dt>Corr_Tip_E / Corr_Tip_N / Corr_Tip_El</dt><dd>Tip position after subtracting drift.</dd>
+        <dt>Local_X / Local_Y / Local_Z</dt><dd>Same as summary &mdash; tip in local coordinate frame.</dd>
+        <dt>Radial_Dist</dt><dd>Distance from circle center in the XZ plane (should approximate Circle Radius).</dd>
+        <dt>Fitted_X</dt><dd>R &middot; cos(theta) &mdash; tip projected onto the best-fit circle, X component.</dd>
+        <dt>Fitted_Z</dt><dd>R &middot; sin(theta) &mdash; tip projected onto the best-fit circle, Z component.</dd>
+        <dt>Calc_Angle</dt><dd>Angle calculated from survey coordinates via atan2(Local_Z, Local_X).</dd>
+        <dt>Error</dt><dd>Sensor_Angle minus Calc_Angle.</dd>
+      </dl>
+    </div>
   </div>
   <div class="card" id="resultCard" style="display:none;">
     <div id="resultSummary"></div>
@@ -40,6 +99,18 @@
 <script>
 var r6 = function(v) { return Math.round(v * 1e6) / 1e6; };
 var r6arr = function(arr) { return arr.map(r6); };
+
+function toggleHelp() {
+  var card = document.getElementById('helpCard');
+  var btn = document.getElementById('helpBtn');
+  if (card.style.display === 'none' || card.style.display === '') {
+    card.style.display = 'block';
+    btn.textContent = 'Hide Help';
+  } else {
+    card.style.display = 'none';
+    btn.textContent = 'Show Help';
+  }
+}
 
 function processFile() {
   var fileInput = document.getElementById('csvFile');
