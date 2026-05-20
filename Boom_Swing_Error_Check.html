@@ -17,14 +17,14 @@
   button { background: #2563eb; color: #fff; border: none; padding: 10px 24px; border-radius: 6px; cursor: pointer; font-size: 1rem; }
   button:hover { background: #1d4ed8; }
   #status { margin-top: 12px; font-style: italic; color: #666; }
-  #output { width: 100%; min-height: 400px; font-family: 'Consolas', 'Courier New', monospace; font-size: 13px; border: 1px solid #d1d5db; border-radius: 6px; padding: 12px; background: #fafafa; white-space: pre; overflow: auto; resize: vertical; }
   .error { color: #dc2626; font-weight: 600; }
+  .success { color: #16a34a; font-weight: 600; }
 </style>
 </head>
 <body>
 <div class="container">
   <h1>Boom Angle Verification System</h1>
-  <h2>Eigenvalue Decomposition — RSS Best-Fit Plane</h2>
+  <h2>Eigenvalue Decomposition &mdash; RSS Best-Fit Plane</h2>
   <div class="card">
     <label for="csvFile">Upload CSV File:</label>
     <input type="file" id="csvFile" accept=".csv">
@@ -32,29 +32,42 @@
     <button onclick="processFile()">Process</button>
     <div id="status"></div>
   </div>
-  <div class="card">
-    <label>Results (JSON):</label>
-    <textarea id="output" readonly></textarea>
+  <div class="card" id="resultCard" style="display:none;">
+    <div id="resultSummary"></div>
   </div>
 </div>
 
 <script>
+var r6 = function(v) { return Math.round(v * 1e6) / 1e6; };
+var r6arr = function(arr) { return arr.map(r6); };
+
 function processFile() {
   var fileInput = document.getElementById('csvFile');
   var status = document.getElementById('status');
-  var output = document.getElementById('output');
-
   if (!fileInput.files.length) {
     status.innerHTML = '<span class="error">Please select a CSV file.</span>';
     return;
   }
-
+  var fileName = fileInput.files[0].name;
   var reader = new FileReader();
   reader.onload = function(e) {
     try {
       var result = runPipeline(e.target.result);
-      output.value = JSON.stringify(result, null, 2);
-      status.textContent = 'Processing complete.';
+      var csv = buildCSV(result, fileName);
+      downloadCSV(csv, fileName);
+      var card = document.getElementById('resultCard');
+      var summary = document.getElementById('resultSummary');
+      card.style.display = 'block';
+      var maxErr = Math.max.apply(null, result.errors.map(function(x) { return Math.abs(x); }));
+      var meanErr = result.errors.reduce(function(a, b) { return a + Math.abs(b); }, 0) / result.errors.length;
+      summary.innerHTML =
+        '<p><strong>Dataset:</strong> ' + result.datasetName + '</p>' +
+        '<p><strong>Measurements:</strong> ' + result.n + '</p>' +
+        '<p><strong>Circle Radius:</strong> ' + r6(result.R) + '</p>' +
+        '<p><strong>Max |Error|:</strong> ' + r6(maxErr) + '&deg;</p>' +
+        '<p><strong>Mean |Error|:</strong> ' + r6(meanErr) + '&deg;</p>';
+      status.innerHTML = '<span class="success">CSV downloaded: ' +
+        fileName.replace(/\.csv$/i, '') + '_results.csv</span>';
     } catch (err) {
       status.innerHTML = '<span class="error">Error: ' + err.message + '</span>';
       console.error(err);
@@ -63,17 +76,65 @@ function processFile() {
   reader.readAsText(fileInput.files[0]);
 }
 
+function buildCSV(result, inputFileName) {
+  var lines = [];
+  var now = new Date();
+  var ts = now.getFullYear() + '-' +
+    String(now.getMonth()+1).padStart(2,'0') + '-' +
+    String(now.getDate()).padStart(2,'0') + ' ' +
+    String(now.getHours()).padStart(2,'0') + ':' +
+    String(now.getMinutes()).padStart(2,'0') + ':' +
+    String(now.getSeconds()).padStart(2,'0');
+  lines.push('Input File,' + inputFileName);
+  lines.push('Analysis Date,' + ts);
+  lines.push('Dataset Name,' + result.datasetName);
+  lines.push('Circle Center E,' + r6(result.cGlobal[0]));
+  lines.push('Circle Center N,' + r6(result.cGlobal[1]));
+  lines.push('Circle Center El,' + r6(result.cGlobal[2]));
+  lines.push('Circle Radius,' + r6(result.R));
+  lines.push('Normal Vector');
+  lines.push(',' + r6arr(result.nHat).join(','));
+  lines.push('Local Frame');
+  lines.push('X_axis,' + r6arr(result.xHat).join(','));
+  lines.push('Y_axis,' + r6arr(result.yHat).join(','));
+  lines.push('Z_axis,' + r6arr(result.zHat).join(','));
+  lines.push('');
+  lines.push('SUMMARY');
+  lines.push('Set#,Local_X,Local_Y,Local_Z,Sensor_Angle,Calc_Angle,Error');
+  for (var i = 0; i < result.n; i++) {
+    var lc = result.localCoords[i];
+    lines.push([result.locations[i],r6(lc[0]),r6(lc[1]),r6(lc[2]),r6(result.sensorAngles[i]),r6(result.calcAngles[i]),r6(result.errors[i])].join(','));
+  }
+  lines.push('');
+  lines.push('RAW DATA AND INTERMEDIATE VALUES');
+  lines.push('Set#,SP_E,SP_N,SP_El,Tip_E,Tip_N,Tip_El,Sensor_Angle,Drift_dE,Drift_dN,Drift_dEl,Corr_Tip_E,Corr_Tip_N,Corr_Tip_El,Local_X,Local_Y,Local_Z,Radial_Dist,Fitted_X,Fitted_Z,Calc_Angle,Error');
+  for (var j = 0; j < result.n; j++) {
+    var raw = result.rawRows[j];
+    var drift = result.driftDeltas[j];
+    var ct = result.correctedTips[j];
+    var lc2 = result.localCoords[j];
+    var radial = Math.sqrt(lc2[0]*lc2[0] + lc2[2]*lc2[2]);
+    var fc = result.fittedCoords[j];
+    lines.push([raw.location,r6(raw.sp[0]),r6(raw.sp[1]),r6(raw.sp[2]),r6(raw.tip[0]),r6(raw.tip[1]),r6(raw.tip[2]),r6(raw.angle),r6(drift[0]),r6(drift[1]),r6(drift[2]),r6(ct[0]),r6(ct[1]),r6(ct[2]),r6(lc2[0]),r6(lc2[1]),r6(lc2[2]),r6(radial),r6(fc[0]),r6(fc[1]),r6(result.calcAngles[j]),r6(result.errors[j])].join(','));
+  }
+  return lines.join('\n');
+}
+
+function downloadCSV(csvString, inputFileName) {
+  var outName = inputFileName.replace(/\.csv$/i, '') + '_results.csv';
+  var blob = new Blob([csvString], {type:'text/csv;charset=utf-8;'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = outName; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 function runPipeline(csvText) {
-  // ── CSV Parsing ──────────────────────────────────────────────────────
   var lines = csvText.trim().split(/\r?\n/);
   if (lines.length < 3) throw new Error('CSV must have at least 3 lines.');
-
-  // Line 1 (index 0): dataset name
   var datasetName = lines[0].split(',')[0].trim();
-
-  // Line 2 (index 1): headers — IGNORED, parse by column position
-  // Line 3+ (index 2+): data rows
-  // Column positions 0-7: Location, SP_E, SP_N, SP_El, Tip_E, Tip_N, Tip_El, Angle
   var rows = [];
   for (var i = 2; i < lines.length; i++) {
     var parts = lines[i].split(',');
@@ -87,45 +148,22 @@ function runPipeline(csvText) {
       angle: parseFloat(vals[7])
     });
   }
-
   if (rows.length < 3) throw new Error('Need at least 3 data rows.');
-
   var n = rows.length;
 
-  // ── Helper functions ─────────────────────────────────────────────────
-  function dot3(a, b) {
-    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-  }
-  function sub3(a, b) {
-    return [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
-  }
-  function scale3(s, v) {
-    return [s*v[0], s*v[1], s*v[2]];
-  }
-  function add3(a, b) {
-    return [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
-  }
-  function norm3(v) {
-    return Math.sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
-  }
-  function normalize3(v) {
-    var len = norm3(v);
-    return [v[0]/len, v[1]/len, v[2]/len];
-  }
-  function cross3(a, b) {
-    return [
-      a[1]*b[2] - a[2]*b[1],
-      a[2]*b[0] - a[0]*b[2],
-      a[0]*b[1] - a[1]*b[0]
-    ];
-  }
+  function dot3(a,b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+  function sub3(a,b) { return [a[0]-b[0],a[1]-b[1],a[2]-b[2]]; }
+  function scale3(s,v) { return [s*v[0],s*v[1],s*v[2]]; }
+  function add3(a,b) { return [a[0]+b[0],a[1]+b[1],a[2]+b[2]]; }
+  function norm3(v) { return Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); }
+  function normalize3(v) { var len=norm3(v); return [v[0]/len,v[1]/len,v[2]/len]; }
+  function cross3(a,b) { return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]; }
 
-  // ── Step 1: Drift Correction ─────────────────────────────────────────
+  // Step 1: Drift Correction
   var sp0 = rows[0].sp.slice();
   var correctedSP = [];
   var correctedTips = [];
   var sensorAngles = [];
-
   for (var idx = 0; idx < n; idx++) {
     var row = rows[idx];
     var delta = sub3(row.sp, sp0);
@@ -135,20 +173,15 @@ function runPipeline(csvText) {
     sensorAngles.push(row.angle);
   }
 
-  // ── Step 2: Best-Fit Plane via Eigenvalue Decomposition ──────────────
-  // 2.1 Centroid of all corrected tips
-  var tMean = [0, 0, 0];
+  // Step 2: Best-Fit Plane via Eigenvalue Decomposition
+  var tMean = [0,0,0];
   for (var j = 0; j < n; j++) {
     tMean[0] += correctedTips[j][0];
     tMean[1] += correctedTips[j][1];
     tMean[2] += correctedTips[j][2];
   }
   tMean[0] /= n; tMean[1] /= n; tMean[2] /= n;
-
-  // 2.2 Center points relative to centroid
   var centered = correctedTips.map(function(t) { return sub3(t, tMean); });
-
-  // 2.3 Build 3x3 covariance matrix
   var cov = [[0,0,0],[0,0,0],[0,0,0]];
   for (var k = 0; k < n; k++) {
     var c = centered[k];
@@ -163,50 +196,29 @@ function runPipeline(csvText) {
       cov[r2][c2] /= n;
     }
   }
-
-  // 2.4 Eigenvalue decomposition via math.js
   var eigResult = math.eigs(math.matrix(cov));
-
-  // math.js eigs() returns eigenvalues sorted ascending.
-  // Eigenvectors are columns of the vectors matrix.
-  // First column (index 0) = smallest eigenvalue = plane normal.
-  // Columns 1 and 2 = larger eigenvalues = in-plane basis.
   var sortedEigVecs;
   if (eigResult.eigenvectors) {
-    // Structured format: array of {value, vector} sorted ascending
     sortedEigVecs = eigResult.eigenvectors.map(function(ev) {
       var v = ev.vector.toArray ? ev.vector.toArray() : ev.vector;
       return normalize3(v);
     });
   } else {
-    // Matrix format: columns are eigenvectors, sorted ascending
     var mat = eigResult.vectors;
-    sortedEigVecs = [0, 1, 2].map(function(colIdx) {
-      var v = [mat.get([0, colIdx]), mat.get([1, colIdx]), mat.get([2, colIdx])];
+    sortedEigVecs = [0,1,2].map(function(colIdx) {
+      var v = [mat.get([0,colIdx]),mat.get([1,colIdx]),mat.get([2,colIdx])];
       return normalize3(v);
     });
   }
-
-  // Smallest eigenvalue eigenvector = plane normal
   var nHat = sortedEigVecs[0];
-  // Two larger eigenvectors = in-plane basis
   var eigVecU = sortedEigVecs[1];
   var eigVecV = sortedEigVecs[2];
+  if (nHat[2] < 0) { nHat = scale3(-1, nHat); }
 
-  // 2.6 Orientation: ensure normal points generally upward (elevation > 0)
-  if (nHat[2] < 0) {
-    nHat = scale3(-1, nHat);
-  }
-
-  // ── Step 3: Circle Fit — Kasa Algebraic Method ──────────────────────
-  // 3.1 Project all corrected tips onto the plane using in-plane basis
-  // u_i = (Tip_corrected_i - T_mean) dot eigVecU
-  // v_i = (Tip_corrected_i - T_mean) dot eigVecV
+  // Step 3: Circle Fit - Kasa Algebraic Method
   var uvCoords = centered.map(function(c) {
     return [dot3(c, eigVecU), dot3(c, eigVecV)];
   });
-
-  // 3.2 Kasa fit: solve [u, v, 1] * [A, B, C]^T = u^2 + v^2 via least squares
   var Amat = [];
   var bvec = [];
   for (var m = 0; m < uvCoords.length; m++) {
@@ -214,89 +226,51 @@ function runPipeline(csvText) {
     Amat.push([u, v, 1]);
     bvec.push(u*u + v*v);
   }
-
   var At = math.transpose(Amat);
   var AtA = math.multiply(At, Amat);
   var Atb = math.multiply(At, bvec);
   var abc = math.lusolve(AtA, Atb);
-
-  var A_val = abc.get ? abc.get([0, 0]) : abc[0][0];
-  var B_val = abc.get ? abc.get([1, 0]) : abc[1][0];
-  var C_val = abc.get ? abc.get([2, 0]) : abc[2][0];
-
-  // 2D center and radius
+  var A_val = abc.get ? abc.get([0,0]) : abc[0][0];
+  var B_val = abc.get ? abc.get([1,0]) : abc[1][0];
+  var C_val = abc.get ? abc.get([2,0]) : abc[2][0];
   var uc = A_val / 2;
   var vc = B_val / 2;
   var R = Math.sqrt(uc*uc + vc*vc + C_val);
-
-  // 3.3 Convert 2D circle center back to 3D global coordinates
   var cGlobal = add3(tMean, add3(scale3(uc, eigVecU), scale3(vc, eigVecV)));
 
-  // ── Step 4: Local Coordinate Frame ───────────────────────────────────
-  // Y_hat = plane normal
+  // Step 4: Local Coordinate Frame
   var yHat = nHat.slice();
-
-  // X direction from circle center to first corrected tip (Location 1)
   var xRaw = sub3(correctedTips[0], cGlobal);
-
-  // Gram-Schmidt: remove component along Y
   var xDotY = dot3(xRaw, yHat);
   xRaw = sub3(xRaw, scale3(xDotY, yHat));
-
-  // Normalize
   var xHat = normalize3(xRaw);
-
-  // Z_hat = Y_hat cross X_hat (corrected formula)
   var zHat = cross3(yHat, xHat);
 
-  // ── Step 5: Project to Local Frame ───────────────────────────────────
+  // Step 5: Project to Local Frame
   var localCoords = correctedTips.map(function(t) {
     var d = sub3(t, cGlobal);
     return [dot3(d, xHat), dot3(d, yHat), dot3(d, zHat)];
   });
 
-  // ── Step 6: Angle and arc projection ─────────────────────────────────
-  var thetas = localCoords.map(function(lc) {
-    return Math.atan2(lc[2], lc[0]);
-  });
+  // Step 6: Angle and arc projection
+  var thetas = localCoords.map(function(lc) { return Math.atan2(lc[2], lc[0]); });
+  var fittedCoords = thetas.map(function(th) { return [R*Math.cos(th), R*Math.sin(th)]; });
 
-  var fittedCoords = thetas.map(function(th) {
-    return [R * Math.cos(th), R * Math.sin(th)];
-  });
+  // Step 7: Error
+  var calcAngles = thetas.map(function(th) { return th * (180 / Math.PI); });
+  var errors = calcAngles.map(function(ca, i) { return sensorAngles[i] - ca; });
 
-  // ── Step 7: Error ────────────────────────────────────────────────────
-  var calcAngles = thetas.map(function(th) {
-    return th * (180 / Math.PI);
-  });
-
-  var errors = calcAngles.map(function(ca, i) {
-    return sensorAngles[i] - ca;
-  });
-
-  // ── Output ───────────────────────────────────────────────────────────
-  var r6 = function(v) { return Math.round(v * 1e6) / 1e6; };
-  var r6arr = function(arr) { return arr.map(r6); };
+  // Step 8: Drift deltas for CSV
+  var driftDeltas = [];
+  for (var dd = 0; dd < n; dd++) { driftDeltas.push(sub3(rows[dd].sp, sp0)); }
 
   return {
-    datasetName: datasetName,
-    correctedData: {
-      swingPinPositions: correctedSP.map(r6arr),
-      tipPositions: correctedTips.map(r6arr)
-    },
-    normalizedSwingAxis: r6arr(nHat),
-    circleMetrics: {
-      center: r6arr(cGlobal),
-      radius: r6(R)
-    },
-    localUnitVectors: {
-      x_axis: r6arr(xHat),
-      y_axis: r6arr(yHat),
-      z_axis: r6arr(zHat)
-    },
-    localCoordinatesRaw: localCoords.map(r6arr),
-    correctedInPlaneCoordinates: fittedCoords.map(r6arr),
-    calculatedAnglesDegrees: calcAngles.map(r6),
-    sensorErrorDegrees: errors.map(r6)
+    datasetName: datasetName, n: n, rawRows: rows,
+    driftDeltas: driftDeltas, correctedTips: correctedTips,
+    localCoords: localCoords, fittedCoords: fittedCoords,
+    calcAngles: calcAngles, errors: errors, sensorAngles: sensorAngles,
+    locations: rows.map(function(r) { return r.location; }),
+    cGlobal: cGlobal, R: R, nHat: nHat, xHat: xHat, yHat: yHat, zHat: zHat
   };
 }
 </script>
